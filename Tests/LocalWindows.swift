@@ -71,6 +71,17 @@ private final class LocalWindowsAPI: DesktopWindows {
                 expect([true,true,true],"Dock decision with AppKit windows")
                 actions.dockClick(pid:getpid(),wasFront:true,before:[])
                 expect([false,false,true],"Dock restore leaves third window minimized")
+                var recheck: (() -> Void)?
+                let timing = DockTiming(wait: { Thread.sleep(forTimeInterval:$0) },
+                                        schedule: { _, task in recheck = task }, unchanged: { true })
+                actions.dockClick(pid:getpid(),wasFront:true,before:ids,frontOnly:true,timing:timing)
+                expect([true,false,true],"only the original front window minimizes")
+                DispatchQueue.main.sync { windows[0].deminiaturize(nil) }
+                expect([false,false,true],"fixture forces a late native reopen")
+                recheck?()
+                expect([true,false,true],"one verification re-minimizes the same window")
+                actions.dockClick(pid:getpid(),wasFront:true,before:[ids[1]],frontOnly:true)
+                expect([false,false,true],"next click restores normally")
                 DispatchQueue.main.async {
                     windows.forEach { $0.orderOut(nil) }
                     exit(0)

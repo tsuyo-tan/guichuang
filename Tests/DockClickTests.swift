@@ -5,9 +5,66 @@ import AppKit
     static func main() {
         edges()
         gestures()
+        smallMovements()
         identity()
         windowOrder()
-        print("PASS Dock edges, press/release ordering, cancellation, app identity and window snapshots")
+        screenHits()
+        print("PASS Dock edges, click drift, cancellation, app identity, foreground selection and hit retries")
+    }
+
+    static func smallMovements() {
+        let start = CGPoint(x: 924, y: 855)
+        let time: UInt64 = 10_000_000_000
+        let icon = CGRect(x: 900, y: 831, width: 48, height: 48)
+        let edge = CGRect(x: 880, y: 831, width: 48, height: 48)
+        for late in [false, true] {
+            func delivered(dx: CGFloat, dy: CGFloat = 0, excursion: CGFloat = 0,
+                           frame: CGRect?, flags: CGEventFlags = [], ms: UInt64 = 95) -> Bool {
+                let press = DockPress<Int>(start, at: time, flags: [])!
+                if !late { precondition(press.resolve(42, for: time, frame: frame) == nil) }
+                guard press.accepts(CGPoint(x: start.x + excursion, y: start.y),
+                                    at: time + 39_000_000, flags: []),
+                      press.accepts(CGPoint(x: start.x + dx, y: start.y + dy),
+                                    at: time + ms * 1_000_000, flags: flags) else { return false }
+                let released = press.release()
+                return (late ? press.resolve(42, for: time, frame: frame) : released) == 42
+            }
+            for _ in 0..<10 {
+                precondition(delivered(dx: 3, dy: 1, frame: icon))
+                precondition(delivered(dx: 0, excursion: 4, frame: icon))
+            }
+            precondition(delivered(dx: 6, frame: icon))
+            precondition(!delivered(dx: 6.01, frame: icon))
+            precondition(!delivered(dx: 0, excursion: 7, frame: icon))
+            precondition(!delivered(dx: 4, frame: edge)) // Exact boundary of the next icon.
+            precondition(!delivered(dx: 0, excursion: 5, frame: edge))
+            precondition(!delivered(dx: -4, frame: edge.offsetBy(dx: -5, dy: 0)))
+            precondition(delivered(dx: 0, frame: edge.offsetBy(dx: -5, dy: 0)))
+            precondition(delivered(dx: 3, frame: nil))
+            precondition(!delivered(dx: 3, dy: 1, frame: nil))
+            precondition(!delivered(dx: 0, excursion: 4, frame: nil))
+            precondition(!delivered(dx: 4, frame: icon, flags: .maskShift))
+            precondition(!delivered(dx: 4, frame: icon, ms: 450))
+        }
+    }
+
+    static func screenHits() {
+        func probe(_ errors: [AXError], expected: Int?, attempts: Int, expired: Bool = false) {
+            var calls = 0
+            let deadline = expired ? DispatchTime.now() : .now() + .seconds(1)
+            let result = DockHit.screenHit(before: deadline) { () -> (AXError, Int?) in
+                let status = errors[calls]
+                calls += 1
+                return (status, status == .success ? 42 : nil)
+            }
+            precondition(result == expected && calls == attempts)
+        }
+        probe([.success], expected: 42, attempts: 1)
+        probe([.cannotComplete, .success], expected: 42, attempts: 2)
+        probe([.cannotComplete, .cannotComplete], expected: nil, attempts: 2)
+        probe([.noValue], expected: nil, attempts: 1)
+        probe([.apiDisabled], expected: nil, attempts: 1)
+        probe([], expected: nil, attempts: 0, expired: true)
     }
 
     static func edges() {
@@ -75,5 +132,14 @@ import AppKit
         let result = DockHit.windowIDs([row(42, 105), row(50, 99), row(42, 34, 7),
                                         row(42, 18), row(42, 123, -1), row(50, 301), [:]])
         precondition(result == [42: [105, 18], 50: [99, 301]])
+        var transparent = row(50, 99)
+        transparent[kCGWindowAlpha as String] = 0.0
+        let rows = [row(50, 13, 7), transparent, row(12, 80), row(42, 18), row(50, 301)]
+        func first(_ active: pid_t?, dock: Bool = false) -> pid_t? {
+            DockHit.frontmost(active, isDock: dock, rows: rows, regular: [42, 50])
+        }
+        precondition(first(nil) == 42 && first(12, dock: true) == 42)
+        precondition(first(50) == 50 && first(12) == 12) // Never override a known foreground app.
+        precondition(DockHit.frontmost(nil, isDock: false, rows: rows, regular: []) == nil)
     }
 }

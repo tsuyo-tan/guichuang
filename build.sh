@@ -24,6 +24,7 @@ case "${1:-}" in
         exit 0 ;;
     --test)
         test_pair WindowSwitch WindowTests
+        test_pair WindowSwitch DockRaceTests
         test_pair DesktopHotKey HotKeyTests
         test_pair DockClicks DockClickTests
         test_pair VersionCheck VersionTests

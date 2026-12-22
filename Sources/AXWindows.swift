@@ -143,11 +143,36 @@ final class AXWindows: DesktopWindows {
             return attribute(window,kAXMinimizedAttribute) as? Bool == minimized
         }
         // Some windows only expose the actual yellow button. Never substitute Cmd-H.
-        guard minimized, let button = attribute(window, kAXMinimizeButtonAttribute),
+        return minimized && pressMinimize(window)
+    }
+
+    private func pressMinimize(_ window: AXUIElement) -> Bool {
+        guard let button = attribute(window, kAXMinimizeButtonAttribute),
               CFGetTypeID(button) == AXUIElementGetTypeID() else { return false }
         let control = button as! AXUIElement
         guard attribute(control,kAXEnabledAttribute) as? Bool == true else { return false }
         return AXUIElementPerformAction(control,kAXPressAction as CFString) == .success
+    }
+
+    // Some apps accept AXMinimized but reopen on a Dock activation. Only a
+    // verified, still-visible original target can take this alternate path.
+    func retryMinimize(_ keys: [WindowKey]) -> Set<WindowKey> {
+        guard let pid = keys.first?.pid else { return [] }
+        let map = axWindowMap(for:pid)
+        var changed = Set<WindowKey>()
+        for key in keys where key.pid == pid {
+            guard let window = map[key.id], state(window,known:false) == false else { continue }
+            guard pressMinimize(window) || apply(window,minimized:true,known:false) else { continue }
+            for i in 0..<5 {
+                if i > 0 { Thread.sleep(forTimeInterval:0.035) }
+                if attribute(window,kAXMinimizedAttribute) as? Bool == true {
+                    savedElements[key] = window
+                    changed.insert(key)
+                    break
+                }
+            }
+        }
+        return changed
     }
 
     func set(_ keys: [WindowKey], minimized:Bool) -> Set<WindowKey> {

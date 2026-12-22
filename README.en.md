@@ -28,6 +28,8 @@ Double-click Guichuang in Applications, or choose **Open Guichuang…** in the m
 | Click a background app with visible windows | Switch to the app. |
 | Right-click, drag, or use modifier keys | Keep the usual Dock behavior. |
 
+If the app reopens a window during the Dock click, Guichuang checks the original window and retries once. A new click or keystroke cancels the retry.
+
 **Shortcut conflicts** — A global ⌘D overrides app shortcuts such as bookmarking a page or duplicating a file in Finder. Open **Desktop Shortcut** in the menu bar and choose ⌥⇧⌘D, ⌃⌥⌘D, or Off. Dock clicks and launch at login are separate options.
 
 ## Build and install
@@ -65,7 +67,7 @@ If DockMinimize is running, Guichuang lets it handle Dock clicks. You can quit D
 ./Tests/trial.sh        # Two fixture apps and an authorized installation
 ```
 
-The last check opens two temporary applications. It verifies that the intended windows minimize and restore, the original window regains focus, and a previously minimized window stays minimized. You can specify the installation path with `./Tests/trial.sh "/Applications/归窗.app"`. It does not synthesize keyboard or mouse input.
+The last check opens two temporary applications. It verifies that the intended windows minimize and restore, the original window regains focus, and a previously minimized window stays minimized. It also forces one fixture window to reopen and checks that the retry and the next restore touch only that window. You can specify the installation path with `./Tests/trial.sh "/Applications/归窗.app"`. It does not synthesize keyboard or mouse input.
 
 ## Credits and license
 

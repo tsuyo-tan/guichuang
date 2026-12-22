@@ -32,6 +32,28 @@ enum DockHit {
         return result
     }
 
+    static func frontmost(_ active: pid_t?, isDock: Bool, rows: [[String: Any]], regular: Set<pid_t>) -> pid_t? {
+        if let active, !isDock { return active }
+        for row in rows {
+            guard row[kCGWindowLayer as String] as? Int == 0,
+                  (row[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  regular.contains(pid) else { continue }
+            return pid
+        }
+        return nil
+    }
+
+    // Retry only an actual messaging failure. A miss or a different owner is definitive.
+    static func screenHit<T>(before deadline: DispatchTime, query: () -> (AXError, T?)) -> T? {
+        guard DispatchTime.now() < deadline else { return nil }
+        var (status, value) = query()
+        if status == .cannotComplete, DispatchTime.now() < deadline {
+            (status, value) = query()
+        }
+        return status == .success && DispatchTime.now() < deadline ? value : nil
+    }
+
     struct App {
         let pid: pid_t
         let url: URL?
@@ -61,10 +83,16 @@ final class DockPress<Hit> {
     let timestamp: CGEventTimestamp
     private var released = false
     private var hit: Hit?
+    private var icon: CGRect?
+    private var minimum: CGPoint
+    private var maximum: CGPoint
+    private var needsFrame = false
 
     init?(_ point: CGPoint, at timestamp: CGEventTimestamp, flags: CGEventFlags) {
         guard Self.plain(flags) else { return nil }
         start = point
+        minimum = point
+        maximum = point
         self.timestamp = timestamp
     }
 
@@ -73,19 +101,33 @@ final class DockPress<Hit> {
     }
 
     func accepts(_ point: CGPoint, at time: CGEventTimestamp, flags: CGEventFlags) -> Bool {
-        !released && Self.plain(flags) && time >= timestamp && time - timestamp < 450_000_000 &&
-            hypot(point.x - start.x, point.y - start.y) <= 3
+        let distance = hypot(point.x - start.x, point.y - start.y)
+        guard !released, Self.plain(flags), time >= timestamp, time - timestamp < 450_000_000,
+              distance <= 6 else { return false }
+        // Track the whole path, including a brief excursion followed by a return.
+        minimum = CGPoint(x: min(minimum.x, point.x), y: min(minimum.y, point.y))
+        maximum = CGPoint(x: max(maximum.x, point.x), y: max(maximum.y, point.y))
+        if distance > 3 { needsFrame = true }
+        return true
+    }
+
+    private var confirmed: Hit? {
+        // An exact accessibility hit stays valid if the magnified tile moved.
+        guard needsFrame else { return hit }
+        guard let icon, icon.contains(minimum), icon.contains(maximum) else { return nil }
+        return hit
     }
 
     func release() -> Hit? {
         released = true
-        return hit
+        return confirmed
     }
 
-    func resolve(_ value: Hit, for time: CGEventTimestamp) -> Hit? {
+    func resolve(_ value: Hit, for time: CGEventTimestamp, frame: CGRect? = nil) -> Hit? {
         guard time == timestamp else { return nil }
         hit = value
-        return released ? value : nil
+        icon = frame
+        return released ? confirmed : nil
     }
 }
 
@@ -157,22 +199,28 @@ final class DockClicks {
             press = down
             let workspace = NSWorkspace.shared
             let front = workspace.frontmostApplication
-            let activePID = front?.isHidden == false ? front?.processIdentifier : nil
+            let isDock = front?.bundleIdentifier == "com.apple.dock"
             let running = workspace.runningApplications
-            // Snapshot the normal-layer window order at press time, before any AX round trips.
-            let submitted = DispatchTime.now()
+            let deadline = DispatchTime.now() + .milliseconds(350)
             let session = generation
+            // Only the ambiguous case needs an immediate snapshot. Looking up its
+            // foreground app after the Dock activates the target can reverse the click.
+            let infer = front == nil || isDock
+            let snapshot = infer ? Self.windowRows() : nil
+            let regular = infer ? Set(running.filter { $0.activationPolicy == .regular && !$0.isHidden }
+                                            .map(\.processIdentifier)) : []
+            let known = front?.isHidden == false ? front?.processIdentifier : nil
+            let activePID = DockHit.frontmost(known, isDock: isDock, rows: snapshot ?? [], regular: regular)
             lookup.async { [weak self] in
-                guard DispatchTime.now() < submitted + .milliseconds(350),
-                      let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                            kCGNullWindowID) as? [[String: Any]] else { return }
+                guard DispatchTime.now() < deadline, let rows = snapshot ?? Self.windowRows() else { return }
                 let windows = DockHit.windowIDs(rows)
-                guard let app = DockClicks.application(at: point, running: running) else { return }
+                guard let (app, frame) = DockClicks.application(at: point, running: running, before: deadline)
+                    else { return }
                 let pid = app.processIdentifier
                 let hit = Click(app: app, wasFront: activePID == pid, windows: windows[pid] ?? [])
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.generation == session, DispatchTime.now() < submitted + .milliseconds(350) else { return }
-                    if let click = down.resolve(hit, for: time) { self.deliver(click) }
+                    guard let self, self.generation == session, DispatchTime.now() < deadline else { return }
+                    if let click = down.resolve(hit, for: time, frame: frame) { self.deliver(click) }
                 }
             }
         case .leftMouseDragged, .leftMouseUp:
@@ -196,11 +244,35 @@ final class DockClicks {
         onClick(click.app, click.wasFront, click.windows)
     }
 
-    private static func application(at point: CGPoint, running: [NSRunningApplication]) -> NSRunningApplication? {
-        var element: AXUIElement?
+    private static func windowRows() -> [[String: Any]]? {
+        CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]]
+    }
+
+    private static func iconFrame(_ item: AXUIElement) -> CGRect? {
+        var values: CFArray?
+        let attributes = [kAXPositionAttribute, kAXSizeAttribute] as CFArray
+        guard AXUIElementCopyMultipleAttributeValues(item, attributes, [], &values) == .success,
+              let pair = values as? [AnyObject], pair.count == 2,
+              pair.allSatisfy({ CFGetTypeID($0) == AXValueGetTypeID() }) else { return nil }
+        var origin = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(pair[0] as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(pair[1] as! AXValue, .cgSize, &size),
+              size.width > 0, size.height > 0 else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+
+    private static func application(at point: CGPoint, running: [NSRunningApplication],
+                                    before deadline: DispatchTime) -> (NSRunningApplication, CGRect?)? {
+        let system = AXUIElementCreateSystemWide()
+        let element = DockHit.screenHit(before: deadline) {
+            var element: AXUIElement?
+            let status = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &element)
+            return (status, element)
+        }
         var owner: pid_t = 0
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y),
-                                                &element) == .success, var item = element,
+        guard var item = element,
               AXUIElementGetPid(item, &owner) == .success,
               running.contains(where: { $0.processIdentifier == owner && $0.bundleIdentifier == "com.apple.dock" })
         else { return nil }
@@ -224,7 +296,9 @@ final class DockClicks {
         let apps = running.filter { !$0.isTerminated && $0.activationPolicy == .regular }
         let identities = apps.map { DockHit.App(pid: $0.processIdentifier, url: $0.bundleURL,
                                                bundle: $0.bundleIdentifier, executable: $0.executableURL) }
-        guard let pid = DockHit.match(url: url, bundle: bundle, running: identities) else { return nil }
-        return apps.first { $0.processIdentifier == pid }
+        guard let pid = DockHit.match(url: url, bundle: bundle, running: identities),
+              let app = apps.first(where: { $0.processIdentifier == pid }),
+              DispatchTime.now() < deadline else { return nil }
+        return (app, iconFrame(item))
     }
 }

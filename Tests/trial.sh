@@ -41,8 +41,11 @@ for name in trial DockCheck DockWitness; do echo "$name"; cat "$work/$name.log";
 grep -q 'PASS fixtures' "$work/trial.log"
 for order in min restore; do
     [[ $(grep -c "^$order 1$" "$work/DockWitness.log") == 1 ]]
-    for win in 1 2; do [[ $(grep -c "^$order $win$" "$work/DockCheck.log") == 2 ]]; done
+    first=$(grep -c "^$order 1$" "$work/DockCheck.log")
+    second=$(grep -c "^$order 2$" "$work/DockCheck.log")
+    [[ "$first $second" == "4 2" || "$first $second" == "2 4" ]]
 done
+[[ $(grep -c '^min 1$' "$work/DockCheck.log") == $(grep -c '^restore 1$' "$work/DockCheck.log") ]]
 [[ $(grep -c '^min 3$' "$work/DockCheck.log") == 1 ]]
 if grep -Eq '^(hidden|restore 3)$' "$work/DockCheck.log" "$work/DockWitness.log"; then exit 1; fi
 echo "PASS independent AppKit event counts"

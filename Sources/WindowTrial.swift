@@ -44,6 +44,25 @@ enum WindowTrial {
         pause()
         let didRestoreGroup = visible() == initial
         print("group minimized:",didMinimizeGroup,"group restored:",didRestoreGroup)
-        return didMinimize && didRestore && focus && didMinimizeGroup && didRestoreGroup
+        guard didMinimize && didRestore && focus && didMinimizeGroup && didRestoreGroup else { return false }
+        // Force the same fixture to reopen before verification, without synthesizing a click.
+        var check: (() -> Void)?
+        let timing = DockTiming(wait: { Thread.sleep(forTimeInterval:$0) },
+                                schedule: { _, action in check = action }, unchanged: { true })
+        let others = initial.subtracting([first])
+        let siblingIDs = mainIDs.filter { $0 != first.id }
+        actions.dockClick(pid:a,wasFront:true,before:[first.id] + siblingIDs,frontOnly:true,timing:timing)
+        pause()
+        guard visible() == others, let check, os.set([first],minimized:false) == [first] else { return false }
+        pause()
+        guard visible() == initial else { return false }
+        check()
+        pause()
+        let recovered = visible() == others
+        actions.dockClick(pid:a,wasFront:true,before:siblingIDs,frontOnly:true)
+        pause()
+        let normalRestore = visible() == initial
+        print("late reopen corrected:",recovered,"next click restored:",normalRestore)
+        return recovered && normalRestore
     }
 }

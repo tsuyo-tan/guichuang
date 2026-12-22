@@ -28,8 +28,23 @@ final class Guichuang: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pid = app.processIdentifier
         let frontOnly = self.preferences.frontOnly
         guard !self.preferences.excluded.contains(app.bundleIdentifier ?? "") else { return }
+        let released = ProcessInfo.processInfo.systemUptime
+        let queue = self.worker
+        let timing = DockTiming(wait: { Thread.sleep(forTimeInterval:$0) },
+                                schedule: { delay, verify in
+            queue.asyncAfter(deadline:.now() + delay) { verify() }
+        }, unchanged: {
+            let elapsed = ProcessInfo.processInfo.systemUptime - released
+            guard elapsed < 1.2, app.isActive, !app.isTerminated, !app.isHidden,
+                  AXIsProcessTrusted() else { return false }
+            // Only inspect elapsed time. Do not subscribe to or read keystrokes.
+            return [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]
+                .allSatisfy { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType:$0) >= elapsed }
+        })
         self.run { actions in
-            if !app.isTerminated { actions.dockClick(pid:pid, wasFront:wasFront, before:windows, frontOnly:frontOnly) }
+            if !app.isTerminated {
+                actions.dockClick(pid:pid, wasFront:wasFront, before:windows, frontOnly:frontOnly, timing:timing)
+            }
         }
     }
 
