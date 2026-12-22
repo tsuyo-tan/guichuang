@@ -1,0 +1,230 @@
+// Adapted from DockMinimize/DockEventMonitor.swift.
+// Copyright (c) 2015-2026 oidd (DockMinimize), MIT. See LICENSE.
+import AppKit
+import ApplicationServices
+
+// Quartz mouse and AX coordinates share a top-left origin on the primary display.
+// This is only a cheap prefilter. Never treat a screen edge as an icon hit.
+enum DockHit {
+    static func nearEdge(_ point: CGPoint, displays: [CGRect], edge: String?, size: CGFloat) -> Bool {
+        guard let top = displays.first?.maxY else { return false }
+        let p = CGPoint(x: point.x, y: top - point.y)
+        let radius = max(64, size) + 24 // leave room for a raised, magnified icon
+        return displays.contains { frame in
+            guard frame.minX <= p.x, p.x <= frame.maxX,
+                  frame.minY <= p.y, p.y <= frame.maxY else { return false }
+            switch edge {
+            case "left": return p.x - frame.minX <= radius
+            case "right": return frame.maxX - p.x <= radius
+            default: return p.y - frame.minY <= radius
+            }
+        }
+    }
+
+    static func windowIDs(_ rows: [[String: Any]]) -> [pid_t: [CGWindowID]] {
+        var result = [pid_t: [CGWindowID]]()
+        for row in rows {
+            guard row[kCGWindowLayer as String] as? Int == 0,
+                  let owner = row[kCGWindowOwnerPID as String] as? NSNumber,
+                  let id = row[kCGWindowNumber as String] as? NSNumber else { continue }
+            result[owner.int32Value, default: []].append(id.uint32Value)
+        }
+        return result
+    }
+
+    struct App {
+        let pid: pid_t
+        let url: URL?
+        let bundle: String?
+        var executable: URL? = nil
+    }
+
+    // Never open an icon's target on disk. An ambiguous match is left to the Dock.
+    static func match(url: URL?, bundle: String?, running: [App]) -> pid_t? {
+        let matches: [App]
+        if let url {
+            guard url.isFileURL else { return nil }
+            let path = url.path
+            matches = running.filter { $0.url?.path == path || $0.executable?.path == path }
+        } else if let bundle, !bundle.isEmpty {
+            matches = running.filter { $0.bundle == bundle }
+        } else {
+            return nil
+        }
+        return matches.count == 1 ? matches[0].pid : nil
+    }
+}
+
+// A released press lives until its own AX lookup completes, even if a new press begins.
+final class DockPress<Hit> {
+    private let start: CGPoint
+    let timestamp: CGEventTimestamp
+    private var released = false
+    private var hit: Hit?
+
+    init?(_ point: CGPoint, at timestamp: CGEventTimestamp, flags: CGEventFlags) {
+        guard Self.plain(flags) else { return nil }
+        start = point
+        self.timestamp = timestamp
+    }
+
+    private static func plain(_ flags: CGEventFlags) -> Bool {
+        flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]).isEmpty
+    }
+
+    func accepts(_ point: CGPoint, at time: CGEventTimestamp, flags: CGEventFlags) -> Bool {
+        !released && Self.plain(flags) && time >= timestamp && time - timestamp < 450_000_000 &&
+            hypot(point.x - start.x, point.y - start.y) <= 3
+    }
+
+    func release() -> Hit? {
+        released = true
+        return hit
+    }
+
+    func resolve(_ value: Hit, for time: CGEventTimestamp) -> Hit? {
+        guard time == timestamp else { return nil }
+        hit = value
+        return released ? value : nil
+    }
+}
+
+final class DockClicks {
+    private struct Click {
+        let app: NSRunningApplication
+        let wasFront: Bool
+        let windows: [CGWindowID]
+    }
+
+    private let onClick: (NSRunningApplication, Bool, [CGWindowID]) -> Void
+    private let settings = UserDefaults(suiteName: "com.apple.dock")
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    private var press: DockPress<Click>?
+    private let lookup = DispatchQueue(label: "org.guichuang.mac.hit", qos: .userInteractive)
+    private var generation: UInt64 = 0
+
+    init(onClick: @escaping (NSRunningApplication, Bool, [CGWindowID]) -> Void) {
+        self.onClick = onClick
+    }
+
+    var isAlive: Bool {
+        guard let tap else { return false }
+        return CFMachPortIsValid(tap) && CGEvent.tapIsEnabled(tap: tap)
+    }
+
+    func start() {
+        guard AXIsProcessTrusted() else { stop(); return }
+        if isAlive { return }
+        stop()
+        let mouse: [CGEventType] = [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .otherMouseDown]
+        let mask = mouse.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+            options: .listenOnly, eventsOfInterest: mask, callback: { _, kind, event, info in
+                if let info {
+                    Unmanaged<DockClicks>.fromOpaque(info).takeUnretainedValue().receive(kind, event)
+                }
+                return Unmanaged.passUnretained(event)
+            }, userInfo: Unmanaged.passUnretained(self).toOpaque()),
+            let source = CFMachPortCreateRunLoopSource(nil, port, 0) else { return }
+        self.tap = port
+        self.source = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+    }
+
+    func stop() {
+        generation &+= 1
+        press = nil
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap { CFMachPortInvalidate(tap) }
+        source = nil
+        tap = nil
+    }
+
+    deinit { stop() }
+
+    private func receive(_ kind: CGEventType, _ event: CGEvent) {
+        switch kind {
+        case .leftMouseDown:
+            press = nil
+            let point = event.location, time = event.timestamp
+            guard let down = DockPress<Click>(point, at: time, flags: event.flags) else { return }
+            let size = settings?.integer(forKey: "tilesize") ?? 0
+            let zoom = settings?.bool(forKey: "magnification") == true ? max(128, settings?.integer(forKey: "largesize") ?? 0) : 0
+            guard DockHit.nearEdge(point, displays: NSScreen.screens.map(\.frame),
+                                   edge: settings?.string(forKey: "orientation"), size: CGFloat(max(size, zoom))) else { return }
+            press = down
+            let workspace = NSWorkspace.shared
+            let front = workspace.frontmostApplication
+            let activePID = front?.isHidden == false ? front?.processIdentifier : nil
+            let running = workspace.runningApplications
+            // Snapshot the normal-layer window order at press time, before any AX round trips.
+            let submitted = DispatchTime.now()
+            let session = generation
+            lookup.async { [weak self] in
+                guard DispatchTime.now() < submitted + .milliseconds(350),
+                      let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                            kCGNullWindowID) as? [[String: Any]] else { return }
+                let windows = DockHit.windowIDs(rows)
+                guard let app = DockClicks.application(at: point, running: running) else { return }
+                let pid = app.processIdentifier
+                let hit = Click(app: app, wasFront: activePID == pid, windows: windows[pid] ?? [])
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.generation == session, DispatchTime.now() < submitted + .milliseconds(350) else { return }
+                    if let click = down.resolve(hit, for: time) { self.deliver(click) }
+                }
+            }
+        case .leftMouseDragged, .leftMouseUp:
+            guard press?.accepts(event.location, at: event.timestamp, flags: event.flags) == true else {
+                press = nil
+                return
+            }
+            if kind == .leftMouseUp {
+                let click = press?.release()
+                press = nil
+                if let click { deliver(click) }
+            }
+        default:
+            press = nil
+            if kind == .tapDisabledByTimeout, let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        }
+    }
+
+    private func deliver(_ click: Click) {
+        guard !click.app.isTerminated else { return }
+        onClick(click.app, click.wasFront, click.windows)
+    }
+
+    private static func application(at point: CGPoint, running: [NSRunningApplication]) -> NSRunningApplication? {
+        var element: AXUIElement?
+        var owner: pid_t = 0
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y),
+                                                &element) == .success, var item = element,
+              AXUIElementGetPid(item, &owner) == .success,
+              running.contains(where: { $0.processIdentifier == owner && $0.bundleIdentifier == "com.apple.dock" })
+        else { return nil }
+        AXUIElementSetMessagingTimeout(item, 0.1)
+        func attribute(_ key: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(item, key as CFString, &value) == .success else { return nil }
+            return value
+        }
+        // A badge may be the innermost hit. Only accept an actual enclosing application icon.
+        for _ in 0..<3 {
+            if attribute(kAXSubroleAttribute) as? String == kAXApplicationDockItemSubrole { break }
+            guard let parent = attribute(kAXParentAttribute),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            item = parent as! AXUIElement
+            AXUIElementSetMessagingTimeout(item, 0.1)
+        }
+        guard attribute(kAXSubroleAttribute) as? String == kAXApplicationDockItemSubrole else { return nil }
+        let url = attribute(kAXURLAttribute) as? URL
+        let bundle = url == nil ? attribute("AXBundleIdentifier") as? String : nil
+        let apps = running.filter { !$0.isTerminated && $0.activationPolicy == .regular }
+        let identities = apps.map { DockHit.App(pid: $0.processIdentifier, url: $0.bundleURL,
+                                               bundle: $0.bundleIdentifier, executable: $0.executableURL) }
+        guard let pid = DockHit.match(url: url, bundle: bundle, running: identities) else { return nil }
+        return apps.first { $0.processIdentifier == pid }
+    }
+}

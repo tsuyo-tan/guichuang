@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "歸窗";
+"CFBundleName" = "歸窗";
+"NSAccessibilityUsageDescription" = "辨識你按下的 Dock 圖示，將視窗縮到最小並還原。";

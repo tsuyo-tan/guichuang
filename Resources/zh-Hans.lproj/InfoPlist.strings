@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "归窗";
+"CFBundleName" = "归窗";
+"NSAccessibilityUsageDescription" = "识别你点击的程序坞图标，最小化和恢复窗口。";
