@@ -11,12 +11,24 @@ final class AXWindows: DesktopWindows {
     static let ignored = Set(["com.apple.dock", "com.apple.systemuiserver",
                               "com.apple.WindowManager", "com.apple.loginwindow", "com.dockminimize.app",
                               "org.guichuang.mac"])
-    private let excluded = Set(UserDefaults(suiteName:"com.dockminimize.app")?
-                             .stringArray(forKey:"blacklistedBundleIDs") ?? [])
+    private var excluded: Set<String>
     // Serialized by WindowSwitch. Do not rely on an app enumerating minimized windows.
     private var savedElements: [WindowKey:AXUIElement] = [:]
     private let trialPIDs: Set<pid_t>?
-    init(trialPIDs:Set<pid_t>? = nil) { self.trialPIDs = trialPIDs }
+    init(trialPIDs:Set<pid_t>? = nil, excluded:Set<String> = []) {
+        self.trialPIDs = trialPIDs
+        self.excluded = excluded
+    }
+
+    @discardableResult
+    func updateExcluded(_ ids: Set<String>) -> Set<pid_t> {
+        let added = ids.subtracting(excluded)
+        excluded = ids
+        return Set(added.flatMap {
+            NSRunningApplication.runningApplications(withBundleIdentifier:$0).map(\.processIdentifier)
+        })
+    }
+
     func retainWindows(_ keys: Set<WindowKey>) {
         savedElements = savedElements.filter { keys.contains($0.key) }
     }

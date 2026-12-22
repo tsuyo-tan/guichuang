@@ -1,9 +1,24 @@
 <p align="center"><img src="Resources/Guichuang.png" width="88" alt="Guichuang"></p>
 <h1 align="center">Guichuang · 归窗</h1>
 <p align="center">Press ⌘D for the desktop. Press it again to pick up where you left off.</p>
-<p align="center">macOS 14+ · Swift / AppKit · MIT &nbsp; · &nbsp; <a href="README.md">简体中文</a></p>
+<p align="center">macOS 14+ · Swift / AppKit / SwiftUI · MIT &nbsp; · &nbsp; <a href="README.md">简体中文</a></p>
 
 Guichuang is a small Mac menu bar utility for people who miss Win+D. It minimizes ordinary windows into the Dock, leaving the edges of your desktop clear.
+
+<p align="center"><img src="Resources/Overview.en.png" width="684" alt="Example of Guichuang’s settings in dark mode"></p>
+
+## Open Guichuang
+
+Double-click Guichuang in Applications, or choose **Open Guichuang…** in the menu bar. Closing the window keeps the shortcut and Dock clicks running. When opened at login the app stays in the menu bar.
+
+- **Overview** shows Accessibility and service status. Click the keycaps to change the shortcut.
+- **Dock** lets you minimize all visible windows of the active app or only its front window.
+- **Show Desktop** lets you record a shortcut using ⌘, ⌥ or ⌃ with an ANSI letter or digit and optional ⇧. Esc cancels. Turn off **Return to the original window** to let macOS choose the foreground window.
+- **Exceptions** keeps selected apps out of desktop actions and leaves their Dock clicks to macOS. Changes apply immediately.
+- **General** controls launch at login, Chinese or English interface language, and manual checks for new source versions on GitHub.
+- **About** links to the repository, license and upstream project.
+
+## Default controls
 
 | Action | Result |
 | --- | --- |
@@ -27,23 +42,25 @@ open build
 ```
 
 1. Move the built app, **归窗.app**, to Applications before opening it.
-2. Choose **Open Accessibility**, then allow Guichuang in **System Settings → Privacy & Security → Accessibility**. Screen Recording permission is unnecessary.
-3. Enable **Open at Login** in the menu bar if desired.
+2. In **Overview**, choose **Open Accessibility Settings…**, then allow Guichuang in **System Settings → Privacy & Security → Accessibility**. Screen Recording permission is unnecessary.
+3. Enable **Open at Login** in **General** if desired.
 
 If DockMinimize is running, Guichuang lets it handle Dock clicks. You can quit DockMinimize from Guichuang’s menu to take over. Disable the original app’s login item separately if you no longer use it.
 
 ## Privacy and limitations
 
-- Guichuang runs locally with no network calls. It observes mouse events to identify Dock clicks and uses system hotkeys. It does not record typed text, window titles or screenshots.
+- Window management is local. Guichuang observes mouse events for Dock clicks and registers system hotkeys. Recording a new combination only listens within the recorder sheet. Guichuang does not log typed text, window titles or screenshots.
+- Only **Check for Updates** queries public GitHub tags. No account or personal settings are sent. There is no automatic download or installation. External links open in your browser.
 - Window groups live in memory and reset when switching Spaces or quitting. Full-screen windows, modal dialogs and windows that reject minimization can remain visible.
-- Guichuang reads DockMinimize’s app exclusion list if present. It omits the original app’s thumbnail previews and shake-to-focus feature.
+- Guichuang imports DockMinimize’s exclusion list once, then saves its own changes independently. It omits the original app’s thumbnail previews and shake-to-focus feature.
 - Local builds are ad hoc signed for the current Mac’s architecture. If an update stops responding even with permission enabled, quit Guichuang and remove and re-add its Accessibility entry.
 - Matching windows relies on the private macOS function `_AXUIElementGetWindow`. OS updates can affect compatibility.
 
 ## Tests
 
 ```sh
-./build.sh --test       # Hotkeys, click handling, window groups and focus
+./build.sh --test       # Preferences, launch events, shortcuts, clicks, focus and updates
+./build.sh --settings   # Localized settings, both appearances and window reopening with test data
 ./build.sh --windows    # Three real windows in a local test process
 ./Tests/trial.sh        # Two fixture apps and an authorized installation
 ```

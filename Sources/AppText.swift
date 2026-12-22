@@ -1,14 +1,20 @@
 import Foundation
 
-private let usesChinese = Locale.preferredLanguages.first?
-    .split(whereSeparator: { $0 == "-" || $0 == "_" }).first?.lowercased() == "zh"
+enum AppLanguage: String, CaseIterable {
+    case system, chinese, english
+    // All UI strings are resolved on the main thread.
+    static var current: Self = .system
+    private static let systemChinese = Locale.preferredLanguages.first?
+        .split(whereSeparator: { $0 == "-" || $0 == "_" }).first?.lowercased() == "zh"
+    static var usesChinese: Bool { current == .chinese || (current == .system && systemChinese) }
+}
 
 func bilingual(_ chinese: String, _ english: String) -> String {
-    usesChinese ? chinese : english
+    AppLanguage.usesChinese ? chinese : english
 }
 
 func local(_ chinese: String) -> String {
-    usesChinese ? chinese : (englishText[chinese] ?? chinese)
+    AppLanguage.usesChinese ? chinese : (englishText[chinese] ?? chinese)
 }
 
 private let englishText = [
@@ -20,15 +26,8 @@ private let englishText = [
     "程序坞点击仍由 DockMinimize 处理": "DockMinimize still handles Dock clicks",
     "程序坞点击暂不可用": "Dock clicks unavailable",
     "桌面快捷键已关闭": "Desktop shortcut off",
-    "控制桌面窗口": "Manage desktop windows",
-    "按一次收起可最小化的窗口，再按一次恢复。\n点前台应用的程序坞图标，也能收起和恢复它。":
-        "Press once to minimize windows, again to restore.\nClick the active app’s Dock icon to do the same.",
-    "请在「辅助功能」里允许归窗控制窗口。\n仅在本机运行，无需录屏。可以从菜单栏更换快捷键。":
-        "Allow Guichuang to control windows in Accessibility.\nLocal only. No screen recording. Set shortcuts in the menu bar.",
-    "授权后退出 DockMinimize，由归窗处理图标点击": "Quit DockMinimize and handle Dock clicks",
-    "打开辅助功能设置": "Open Accessibility",
+    "打开归窗…": "Open Guichuang…",
     "打开辅助功能设置…": "Open Accessibility Settings…",
-    "稍后": "Later",
     "恢复刚才的窗口": "Restore Previous Windows",
     "最小化当前桌面的窗口": "Minimize Windows on This Desktop",
     "桌面快捷键": "Desktop Shortcut",

@@ -7,18 +7,26 @@ private final class Model: DesktopWindows {
     var focused: WindowKey?
     var batches: [[WindowKey]] = []
     var requests: [(WindowKey,Bool)] = []
+    var retained = Set<WindowKey>()
+    var excluded = Set<pid_t>()
     func focusedWindow(for pid:pid_t) -> WindowKey? { focused?.pid == pid ? focused : nil }
+    func retainWindows(_ keys: Set<WindowKey>) { retained = keys }
+    func updateExcluded(_ ids: Set<String>) -> Set<pid_t> {
+        let previous = excluded
+        excluded = Set(ids.compactMap { pid_t($0) })
+        return excluded.subtracting(previous)
+    }
 
     func load(_ states: [(Int32, UInt32, Bool)]) {
         items = states.map { ManagedWindow(key: .init(pid:$0.0, id:$0.1), minimized:$0.2) }
     }
     func snapshot(only pid: pid_t?) -> [ManagedWindow] {
-        items.filter { pid == nil || $0.key.pid == pid }
+        items.filter { !excluded.contains($0.key.pid) && (pid == nil || $0.key.pid == pid) }
     }
     func set(_ keys:[WindowKey], minimized:Bool) -> Set<WindowKey> {
         if !minimized { batches.append(keys) }
         var changed = Set<WindowKey>()
-        for key in keys where !unable.contains(key) {
+        for key in keys where !unable.contains(key) && !excluded.contains(key.pid) {
             guard let i = items.firstIndex(where: { $0.key == key }) else { continue }
             guard items[i].minimized != minimized else { continue }
             items[i].minimized = minimized
@@ -111,5 +119,69 @@ private final class Model: DesktopWindows {
         actions.toggleDesktop()
         precondition(os.activated == os.items[1].key)
         print("PASS actual front app and focused window restored last, independent of layer order")
+
+        os.activated = nil
+        os.batches = []
+        actions.toggleDesktop(frontmost:50, refocus:false)
+        actions.toggleDesktop(frontmost:60, refocus:false)
+        precondition(os.flags == [false,false,false,true] && os.activated == nil && os.batches.count == 1)
+        actions.toggleDesktop()
+        precondition(actions.restoreDesktop(refocus:false) && os.activated == nil)
+        print("PASS optional restore without foregrounding an application")
+
+        os.load([(50,101,false),(50,102,false),(50,103,true),(60,201,false)])
+        actions.dockClick(pid:50, wasFront:true, before:[102,101], frontOnly:true)
+        precondition(os.flags == [false,true,true,false])
+        actions.dockClick(pid:50, wasFront:true, before:[101], frontOnly:true)
+        precondition(os.flags == [false,false,true,false] && os.activated == os.items[1].key)
+        actions.dockClick(pid:50, wasFront:true, before:[102,101], frontOnly:true)
+        os.items[1].minimized = false // Native Dock restored the target after mouse-down.
+        actions.dockClick(pid:50, wasFront:true, before:[101], frontOnly:true)
+        precondition(os.flags == [false,false,true,false] && os.retained.isEmpty)
+        actions.dockClick(pid:50, wasFront:false, before:[102,101], frontOnly:true)
+        precondition(os.flags == [false,false,true,false])
+        print("PASS front-only Dock click uses press order and handles native reopen")
+
+        actions.dockClick(pid:50, wasFront:true, before:[102,101], frontOnly:true)
+        // A fast second click can have the same press-time snapshot as the first.
+        actions.dockClick(pid:50, wasFront:true, before:[102,101], frontOnly:true)
+        precondition(os.flags == [false,false,true,false] && os.retained.isEmpty)
+        actions.dockClick(pid:50, wasFront:true, before:[102,101], frontOnly:true)
+        os.unable.insert(os.items[1].key)
+        actions.dockClick(pid:50, wasFront:true, before:[101], frontOnly:true)
+        precondition(os.flags == [false,true,true,false] && os.retained == [os.items[1].key])
+        os.unable.removeAll()
+        actions.dockClick(pid:50, wasFront:true, before:[101], frontOnly:true)
+        precondition(os.flags == [false,false,true,false] && os.retained.isEmpty)
+        print("PASS rapid single-window clicks and retry without minimizing siblings")
+
+        actions.dockClick(pid:50, wasFront:true, before:[102,101], frontOnly:true)
+        actions.toggleDesktop()
+        precondition(os.flags == [true,true,true,true])
+        actions.dockClick(pid:50, wasFront:false, before:[], frontOnly:true)
+        precondition(os.flags == [false,true,true,true])
+        actions.dockClick(pid:50, wasFront:true, before:[101], frontOnly:true)
+        precondition(os.flags == [false,false,true,true])
+        actions.toggleDesktop()
+        precondition(os.flags == [false,false,true,false] && os.retained.isEmpty)
+        print("PASS single Dock and desktop groups remain independent for the same app")
+
+        actions.dockClick(pid:50, wasFront:true, before:[102,101], frontOnly:true)
+        actions.toggleDesktop()
+        actions.updateExcluded(["50"])
+        precondition(actions.desktop == [os.items[3].key] && os.retained == [os.items[3].key])
+        actions.toggleDesktop()
+        actions.dockClick(pid:50, wasFront:false, before:[])
+        precondition(os.flags == [true,true,true,false] && os.retained.isEmpty)
+        os.items[0].minimized = false
+        actions.toggleDesktop()
+        precondition(os.flags == [false,true,true,true])
+        actions.toggleDesktop()
+        actions.updateExcluded([])
+        actions.dockClick(pid:50, wasFront:true, before:[101], frontOnly:true)
+        precondition(os.flags == [true,true,true,false])
+        actions.dockClick(pid:50, wasFront:false, before:[], frontOnly:true)
+        precondition(os.flags == [false,true,true,false] && os.retained.isEmpty)
+        print("PASS live exclusions drop only the excluded app's Dock and desktop history")
     }
 }

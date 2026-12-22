@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 
 private final class FakeRegistry: DesktopKeyRegistry {
     var onEvent: ((UInt32, Bool) -> Bool)?
-    var keys: [UInt32: UInt32] = [:]
+    var keys: [UInt32: (code: UInt32, modifiers: UInt32)] = [:]
     var blocked: UInt32?
     var attempts = 0
     var removals = 0
@@ -11,11 +11,11 @@ private final class FakeRegistry: DesktopKeyRegistry {
         return keys.keys.first!
     }
 
-    func install(modifiers: UInt32, id: UInt32) -> Bool {
+    func install(keyCode: UInt32, modifiers: UInt32, id: UInt32) -> Bool {
         attempts += 1
         guard modifiers != blocked else { return false }
         precondition(keys[id] == nil)
-        keys[id] = modifiers
+        keys[id] = (keyCode, modifiers)
         return true
     }
 
@@ -36,6 +36,24 @@ struct HotKeyTests {
             UInt32(cmdKey), UInt32(shiftKey | optionKey | cmdKey),
             UInt32(controlKey | optionKey | cmdKey), nil
         ])
+        let legacy = ["commandD", "shiftOptionCommandD", "controlOptionCommandD", "off"]
+        precondition(DesktopShortcut.allCases.map(\.rawValue) == legacy)
+        precondition(legacy.compactMap(DesktopShortcut.init(rawValue:)) == DesktopShortcut.allCases)
+        let letter = DesktopShortcut(keyCode: UInt32(kVK_ANSI_E), modifiers: UInt32(optionKey | cmdKey))!
+        let digit = DesktopShortcut(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(controlKey | shiftKey))!
+        precondition(letter.label == "⌥⌘E" && digit.label == "⌃⇧2")
+        for shortcut in [letter, digit] { precondition(DesktopShortcut(rawValue: shortcut.rawValue) == shortcut) }
+        let duplicate = DesktopShortcut(keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(cmdKey))
+        precondition(duplicate == .commandD && duplicate?.rawValue == "commandD")
+        for bad in ["custom:", "custom::", "custom:9:-4", "custom:4294967296:256", "custom:1:256:0",
+                    "custom:1:0", "custom:1:512", "custom:1:4294967295", "custom:999:256", "off:"] {
+            precondition(DesktopShortcut(rawValue: bad) == nil)
+        }
+        for (code, flags) in [(kVK_ANSI_Q, cmdKey), (kVK_ANSI_Q, controlKey | cmdKey),
+                              (kVK_ANSI_Q, shiftKey | cmdKey), (kVK_ANSI_3, shiftKey | cmdKey),
+                              (kVK_ANSI_V, cmdKey), (kVK_Escape, optionKey | cmdKey)] {
+            precondition(DesktopShortcut(keyCode: UInt32(code), modifiers: UInt32(flags)) == nil)
+        }
         let registry = FakeRegistry()
         var count = 0
         var key: DesktopHotKey? = DesktopHotKey(registry: registry) { count += 1 }
@@ -45,7 +63,7 @@ struct HotKeyTests {
         precondition(registry.keys.isEmpty)
         precondition(key!.register(.commandD))
         let first = registry.activeID
-        precondition(registry.keys[first] == UInt32(cmdKey))
+        precondition(registry.keys[first]?.modifiers == UInt32(cmdKey) && registry.keys[first]?.code == UInt32(kVK_ANSI_D))
         registry.send(first, pressed: true)
         registry.send(first, pressed: true)
         registry.send(first + 10, pressed: false, handled: false)
@@ -78,9 +96,22 @@ struct HotKeyTests {
         let third = registry.activeID
         registry.send(third, pressed: true)
         precondition(count == 4)
+        precondition(key!.register(letter))
+        let fourth = registry.activeID
+        precondition(registry.keys[fourth]?.code == letter.keyCode)
+        registry.blocked = digit.modifiers
+        precondition(!key!.register(digit))
+        precondition(registry.activeID == fourth)
+        registry.send(third, pressed: false, handled: false)
+        registry.send(fourth, pressed: true)
+        precondition(count == 5)
+        registry.blocked = nil
+        precondition(key!.register(digit))
+        let fifth = registry.activeID
+        precondition(registry.keys[fifth]?.code == digit.keyCode)
         key = nil
-        registry.send(third, pressed: true, handled: false)
-        precondition(registry.keys.isEmpty && registry.removals == 3)
+        registry.send(fifth, pressed: true, handled: false)
+        precondition(registry.keys.isEmpty && registry.removals == 5)
         print("HotKeyTests passed (fake registry only)")
     }
 }

@@ -10,6 +10,14 @@ test_pair() {
     "$output/$2"
 }
 case "${1:-}" in
+    --settings)
+        views=()
+        for source in Sources/*.swift; do
+            if [[ "$source" != Sources/main.swift ]]; then views+=("$source"); fi
+        done
+        compile "${views[@]}" Tests/SettingsTests.swift -o "$output/SettingsTests"
+        "$output/SettingsTests"
+        exit 0 ;;
     --windows)
         compile -D SELF_TEST Sources/WindowSwitch.swift Tests/LocalWindows.swift -o "$output/LocalWindows"
         "$output/LocalWindows"
@@ -18,10 +26,13 @@ case "${1:-}" in
         test_pair WindowSwitch WindowTests
         test_pair DesktopHotKey HotKeyTests
         test_pair DockClicks DockClickTests
+        test_pair VersionCheck VersionTests
+        compile Sources/AppText.swift Sources/DesktopHotKey.swift Sources/Preferences.swift Sources/LaunchContext.swift Tests/PreferencesTests.swift -o "$output/PreferencesTests"
+        "$output/PreferencesTests"
         compile -typecheck Sources/*.swift
         exit 0 ;;
     "") ;;
-    *) echo "Usage: build.sh [--test|--windows]" >&2; exit 2 ;;
+    *) echo "Usage: build.sh [--test|--windows|--settings]" >&2; exit 2 ;;
 esac
 dir="$(mktemp -d "$output/stage.XXXXXX")"
 app="$dir/归窗.app"
