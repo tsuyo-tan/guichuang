@@ -3,9 +3,25 @@
 </p>
 <h1 align="center">归窗 · Guichuang</h1>
 <p align="center">按一下 ⌘D，回到桌面。再按一下，回到刚才的窗口。</p>
-<p align="center">macOS 14+ · Swift / AppKit / SwiftUI · MIT &nbsp; · &nbsp; <a href="README.en.md">English</a></p>
+<p align="center">
+  <a href="https://github.com/tsuyo-tan/guichuang/releases/download/v1.3.4/Guichuang-1.3.4-universal.dmg"><strong>下载归窗 1.3.4（DMG）</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/tsuyo-tan/guichuang/releases/tag/v1.3.4">版本说明与校验值</a>
+  &nbsp; · &nbsp; <a href="README.en.md">English</a>
+</p>
+<p align="center">macOS 14 及以上 · Apple 芯片与 Intel 通用 · 无需 Xcode<br>
+  尚未通过 Apple 公证，首次打开可能被拦截。<a href="#安装与首次使用">查看安装说明</a>
+</p>
 
 归窗是一个小巧的 Mac 菜单栏工具。如果你习惯了 Windows 的 Win+D，可以用它把当前桌面的窗口真正最小化到程序坞。桌面边缘不会留下成排的窗口。
+
+## 安装与首次使用
+
+1. **拖入应用程序**　双击下载的 DMG，把左侧的「归窗」拖到右侧的「应用程序」文件夹。复制完成后推出磁盘映像。
+2. **打开归窗**　在访达的「应用程序」中双击「归窗」。如果 macOS 无法验证开发者，请先看下方的安全提示。
+3. **允许控制窗口**　在归窗的「运行状态」中点「打开辅助功能设置…」，在「隐私与安全性 → 辅助功能」中打开「归窗」开关。无需开启屏幕录制。
+4. **试一下 ⌘D**　看到「运行正常」后，打开一扇普通窗口，按一次 **⌘D** 回到桌面，再按一次恢复窗口。
+
+> **首次打开时的安全提示**　此版本使用本地临时签名，尚未通过 Apple 公证。若系统无法验证开发者，只有在确认安装包来自本项目且未被篡改后，才可按 [Apple 的说明](https://support.apple.com/zh-cn/102445)，前往「系统设置 → 隐私与安全性」，向下找到归窗对应的「仍要打开」。若提示应用已损坏或会损害电脑，请停止安装。
 
 <p align="center"><img src="Resources/Overview.zh.png" width="736" alt="归窗设置窗口，侧栏与运行状态示例"></p>
 
@@ -38,7 +54,7 @@
 
 **快捷键冲突**　全局 ⌘D 会占用浏览器收藏、访达复制文件等应用内快捷键。点菜单栏图标 →「桌面快捷键」，可以改用 ⌥⇧⌘D、⌃⌥⌘D 或关闭。程序坞点击和登录启动可独立开关。
 
-## 从源码安装
+## 从源码构建（可选）
 
 需要 macOS 14 或更高版本和 Xcode 命令行工具。无需额外的 Swift 依赖。已下载源码时，在项目目录从第三条命令开始即可。
 
@@ -49,9 +65,7 @@ cd guichuang
 open build
 ```
 
-1. 把生成的 **归窗.app** 拖进「应用程序」，然后再打开它。
-2. 在「运行状态」点「打开辅助功能设置…」，在「系统设置 → 隐私与安全性 → 辅助功能」中允许归窗控制窗口。无需开启屏幕录制。
-3. 在「通用」中开启「登录时打开」，下次登录即可自动运行。
+把生成的 **归窗.app** 拖进「应用程序」，再按上方的[安装与首次使用](#安装与首次使用)完成授权。若希望每次登录时自动运行，在「通用」中开启「登录时打开」。
 
 如果原版 DockMinimize 还在运行，归窗会暂停自己的程序坞点击处理。可在菜单栏选择退出 DockMinimize 并接管点击。若不再使用原版，请单独关闭它的登录启动。
 

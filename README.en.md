@@ -1,9 +1,25 @@
 <p align="center"><img src="Resources/Guichuang.png" width="88" alt="Guichuang"></p>
 <h1 align="center">Guichuang · 归窗</h1>
 <p align="center">Press ⌘D for the desktop. Press it again to pick up where you left off.</p>
-<p align="center">macOS 14+ · Swift / AppKit / SwiftUI · MIT &nbsp; · &nbsp; <a href="README.md">简体中文</a></p>
+<p align="center">
+  <a href="https://github.com/tsuyo-tan/guichuang/releases/download/v1.3.4/Guichuang-1.3.4-universal.dmg"><strong>Download Guichuang 1.3.4 (DMG)</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/tsuyo-tan/guichuang/releases/tag/v1.3.4">Release notes and checksum</a>
+  &nbsp; · &nbsp; <a href="README.md">简体中文</a>
+</p>
+<p align="center">macOS 14 or later · Apple silicon and Intel · No Xcode required<br>
+  Apple has not notarized this build. macOS may block the first launch. <a href="#install-and-get-started">Installation guide</a>
+</p>
 
 Guichuang is a small Mac menu bar utility for people who miss Win+D. It minimizes ordinary windows into the Dock, leaving the edges of your desktop clear.
+
+## Install and get started
+
+1. **Install the app.** Open the downloaded DMG. Drag Guichuang (归窗) on the left to Applications on the right. Eject the disk image once the copy finishes.
+2. **Open Guichuang** from Applications in Finder. If macOS cannot verify the developer, read the security note below.
+3. **Allow window control.** In **Overview**, click **Open Accessibility Settings…** and enable Guichuang under **Privacy & Security → Accessibility**. Screen Recording access is unnecessary.
+4. **Try ⌘D.** Once the status reads **Active**, open a regular window. Press **⌘D** to show the desktop, then press it again to restore the window.
+
+> **First launch** — This build has an ad hoc signature and has not been notarized by Apple. If macOS cannot verify the developer, first confirm that the download came from this project and has not been altered. Only then follow [Apple’s guidance](https://support.apple.com/en-us/102445) to find **Open Anyway** for Guichuang in **System Settings → Privacy & Security**. Stop if macOS says the app is damaged or will harm your Mac.
 
 <p align="center"><img src="Resources/Overview.en.png" width="684" alt="Example of Guichuang’s settings in dark mode"></p>
 
@@ -36,7 +52,7 @@ If the app reopens a window during the Dock click, Guichuang checks the original
 
 **Shortcut conflicts** — A global ⌘D overrides app shortcuts such as bookmarking a page or duplicating a file in Finder. Open **Desktop Shortcut** in the menu bar and choose ⌥⇧⌘D, ⌃⌥⌘D, or Off. Dock clicks and launch at login are separate options.
 
-## Build and install
+## Build from source (optional)
 
 Use macOS 14 or later with Xcode Command Line Tools. There are no third-party Swift dependencies. If you have already downloaded the source, start at the third command from the project root.
 
@@ -47,9 +63,7 @@ cd guichuang
 open build
 ```
 
-1. Move the built app, **归窗.app**, to Applications before opening it.
-2. In **Overview**, choose **Open Accessibility Settings…**, then allow Guichuang in **System Settings → Privacy & Security → Accessibility**. Screen Recording permission is unnecessary.
-3. Enable **Open at Login** in **General** if desired.
+Move **归窗.app** to Applications, then follow the [first launch instructions](#install-and-get-started) above. Enable **Open at Login** in **General** if desired.
 
 If DockMinimize is running, Guichuang lets it handle Dock clicks. You can quit DockMinimize from Guichuang’s menu to take over. Disable the original app’s login item separately if you no longer use it.
 
