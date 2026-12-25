@@ -4,6 +4,7 @@
 <p align="center">
   <a href="https://github.com/tsuyo-tan/guichuang/releases/download/v1.3.4/Guichuang-1.3.4-universal.dmg"><strong>Download Guichuang 1.3.4 (DMG)</strong></a>
   &nbsp; · &nbsp; <a href="https://github.com/tsuyo-tan/guichuang/releases/tag/v1.3.4">Release notes and checksum</a>
+  &nbsp; · &nbsp; <a href="#credits-and-license">MITNC-1.0</a>
   &nbsp; · &nbsp; <a href="README.md">简体中文</a>
 </p>
 <p align="center">macOS 14 or later · Apple silicon and Intel · No Xcode required<br>
@@ -91,4 +92,8 @@ The last check opens two temporary applications. It verifies that the intended w
 
 ## Credits and license
 
-Guichuang is independently maintained and derives its Dock interaction and window management code from [oidd/DockMinimize 1.0.8](https://github.com/oidd/DockMinimize/tree/af045d228a9be4c2a55f68eb2580c9b1493cfcbc). It retains the upstream copyright notice and [MIT license](LICENSE).
+tsuyo-tan independently maintains Guichuang. Original Guichuang contributions on this branch use the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). The source is available under terms that exclude specific parties and therefore fall outside the [OSI Open Source Definition](https://opensource.org/osd).
+
+- **Scope.** Section 2 excludes Anthropic, its affiliates and other parties defined there. Independent users may choose their own tools for their own non-Anthropic purposes. Redistributions and derivatives must retain the required notices and Section 2 restrictions.
+- **Upstream code.** Dock interaction and window management derive from [oidd/DockMinimize 1.0.8](https://github.com/oidd/DockMinimize/tree/af045d228a9be4c2a55f68eb2580c9b1493cfcbc). The original upstream code retains its attribution and [MIT license](LICENSES/DockMinimize-MIT.txt).
+- **Earlier releases.** Copies already distributed under MIT retain those terms, including the 1.3.4 DMG linked above and its source. See the [v1.3.4 license](https://github.com/tsuyo-tan/guichuang/blob/v1.3.4/LICENSE).

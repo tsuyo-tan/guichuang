@@ -1,5 +1,5 @@
 // Adapted from DockMinimize/DockEventMonitor.swift.
-// Copyright (c) 2015-2026 oidd (DockMinimize), MIT. See LICENSE.
+// Copyright (c) 2015-2026 oidd (DockMinimize), MIT. See ../LICENSES/DockMinimize-MIT.txt.
 import AppKit
 import ApplicationServices
 

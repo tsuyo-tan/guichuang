@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://github.com/tsuyo-tan/guichuang/releases/download/v1.3.4/Guichuang-1.3.4-universal.dmg"><strong>下载归窗 1.3.4（DMG）</strong></a>
   &nbsp; · &nbsp; <a href="https://github.com/tsuyo-tan/guichuang/releases/tag/v1.3.4">版本说明与校验值</a>
+  &nbsp; · &nbsp; <a href="#来源与许可">MITNC-1.0</a>
   &nbsp; · &nbsp; <a href="README.en.md">English</a>
 </p>
 <p align="center">macOS 14 及以上 · Apple 芯片与 Intel 通用 · 无需 Xcode<br>
@@ -34,7 +35,7 @@
 - **显示桌面**　点「录制…」，用 ⌘、⌥ 或 ⌃ 搭配字母或数字，可加 ⇧。按 Esc 取消。关闭「恢复时回到原窗口」后，由 macOS 决定恢复后的前台窗口。
 - **应用例外**　添加希望留在桌面上的应用。归窗会跳过它们，程序坞点击沿用系统行为。移除例外立即生效。
 - **通用**　管理登录自启、切换简体中文和英文、手动检查 GitHub 上的新版本。更新入口提供源码链接。
-- **关于归窗**　查看版本、仓库与开源许可。
+- **关于归窗**　查看版本、仓库与许可声明。
 
 ## 默认操作
 
@@ -93,4 +94,8 @@ open build
 
 ## 来源与许可
 
-归窗基于 [oidd/DockMinimize 1.0.8](https://github.com/oidd/DockMinimize/tree/af045d228a9be4c2a55f68eb2580c9b1493cfcbc) 的程序坞事件处理和窗口管理代码独立开发，保留原作者署名及 [MIT 许可](LICENSE)。归窗由本仓库独立维护，与上游的版本号和发布流程相互独立。
+归窗由 tsuyo-tan 独立维护。本分支中归窗的原创部分采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。源码公开可用，许可中对特定主体设有限制，因此不符合 [OSI 的开源定义](https://opensource.org/osd)。
+
+- **许可范围**　第 2 条将 Anthropic、其关联方及条款界定的相关主体排除在授权范围外。独立用户仍可为自身且与 Anthropic 无关的目的选择工具。再分发原作或衍生作品时，请保留版权、许可声明及第 2 条规定的限制。
+- **上游代码**　程序坞事件处理和窗口管理基于 [oidd/DockMinimize 1.0.8](https://github.com/oidd/DockMinimize/tree/af045d228a9be4c2a55f68eb2580c9b1493cfcbc)。上游原有代码保留原作者署名和 [MIT 许可](LICENSES/DockMinimize-MIT.txt)。
+- **已发布版本**　此前按 MIT 发布的副本继续沿用原许可，包括上方下载的 1.3.4 安装包和 v1.3.4 源码，详见[当时的许可](https://github.com/tsuyo-tan/guichuang/blob/v1.3.4/LICENSE)。

@@ -14,5 +14,5 @@
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSAccessibilityUsageDescription</key><string>用辅助功能识别点击的程序坞图标并最小化、恢复窗口。</string>
-<key>NSHumanReadableCopyright</key><string>Based on DockMinimize © 2015–2026 oidd. MIT License.</string>
+<key>NSHumanReadableCopyright</key><string>Guichuang © 2026 tsuyo-tan (MITNC-1.0). Based on DockMinimize © 2015–2026 oidd (MIT).</string>
 </dict></plist>

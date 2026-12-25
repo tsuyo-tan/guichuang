@@ -37,10 +37,11 @@ case "${1:-}" in
 esac
 dir="$(mktemp -d "$output/stage.XXXXXX")"
 app="$dir/归窗.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/LICENSES"
 plutil -lint Info.plist
 cp Info.plist "$app/Contents/"
 cp LICENSE "$app/Contents/Resources/"
+cp LICENSES/DockMinimize-MIT.txt "$app/Contents/Resources/LICENSES/"
 cp -R Resources/*.lproj "$app/Contents/Resources/"
 swift Tools/Icon.swift "$dir/AppIcon.iconset"
 iconutil -c icns "$dir/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"

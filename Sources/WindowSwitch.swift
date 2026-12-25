@@ -1,4 +1,5 @@
-// Derived from DockMinimize 1.0.8's WindowManager snapshot logic. See ../LICENSE.
+// Derived from DockMinimize 1.0.8's WindowManager snapshot logic.
+// Upstream MIT notice in ../LICENSES/DockMinimize-MIT.txt.
 import Foundation
 
 struct WindowKey: Hashable {

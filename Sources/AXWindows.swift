@@ -1,5 +1,6 @@
 // Adapted from oidd/DockMinimize's WindowManager.swift and PrivateApis.swift,
-// revision af045d2, MIT. See ../LICENSE. No window titles or images are requested.
+// revision af045d2, MIT. See ../LICENSES/DockMinimize-MIT.txt.
+// No window titles or images are requested.
 import AppKit
 import ApplicationServices
 

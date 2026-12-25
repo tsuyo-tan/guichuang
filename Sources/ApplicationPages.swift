@@ -151,13 +151,15 @@ struct AboutPage: View {
                 .padding(.vertical, 12).multilineTextAlignment(.center)
             HStack(spacing: 22) {
                 Link(bilingual("GitHub 项目", "GitHub project"), destination: URL(string: project)!)
-                Link(bilingual("MIT 许可", "MIT license"), destination: URL(string: project + "/blob/main/LICENSE")!)
+                Link("MITNC-1.0", destination: URL(string: project + "/blob/main/LICENSE")!)
             }
             Divider().padding(.vertical, 14)
             HStack(spacing: 4) {
                 Hint(bilingual("基于", "Based on"))
                 Link("oidd/DockMinimize", destination: URL(string: "https://github.com/oidd/DockMinimize")!).font(.callout)
                 Hint(bilingual("开发", ""))
+                Text("·").foregroundStyle(.secondary)
+                Link("MIT", destination: URL(string: project + "/blob/main/LICENSES/DockMinimize-MIT.txt")!).font(.callout)
             }
         }
         .frame(maxWidth: .infinity)

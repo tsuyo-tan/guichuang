@@ -1,4 +1,5 @@
-// 归窗, a window-only derivative of oidd/DockMinimize, MIT.
+// 归窗, a window-only derivative of oidd/DockMinimize.
+// Guichuang additions: ../LICENSE. Upstream: ../LICENSES/DockMinimize-MIT.txt.
 // AppDelegate, AccessibilityManager and MenuBarController are combined here.
 import AppKit
 import ServiceManagement
