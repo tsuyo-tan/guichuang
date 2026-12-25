@@ -34,10 +34,14 @@ final class AXWindows: DesktopWindows {
     }
 
     func focusedWindow(for pid:pid_t) -> WindowKey? {
+        applicationWindow(for:pid, attribute:kAXFocusedWindowAttribute)
+    }
+
+    private func applicationWindow(for pid:pid_t, attribute name:String) -> WindowKey? {
         guard eligible(pid) else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
-        guard let value = attribute(app, kAXFocusedWindowAttribute),
+        guard let value = attribute(app, name),
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         var id: CGWindowID = 0
         guard _AXUIElementGetWindow(value as! AXUIElement, &id) == .success, id != 0 else { return nil }
@@ -86,13 +90,13 @@ final class AXWindows: DesktopWindows {
         return minimized
     }
 
-    // Different apps can respond concurrently. Keep each app's AX writes in order,
-    // particularly for Finder, without ever waiting for an animation on the UI thread.
-    private func byProcess<T>(_ pids: [pid_t], work: (pid_t) -> [T]) -> [T] {
+    // Use one work item per process for normal operations. A desktop restore can
+    // also issue independent writes to previously validated sibling windows.
+    private func parallel<Input,T>(_ inputs: [Input], work: (Input) -> [T]) -> [T] {
         let lock = NSLock()
         var results: [T] = []
-        DispatchQueue.concurrentPerform(iterations:pids.count) { i in
-            let items = work(pids[i])
+        DispatchQueue.concurrentPerform(iterations:inputs.count) { i in
+            let items = work(inputs[i])
             lock.lock()
             results.append(contentsOf:items)
             lock.unlock()
@@ -112,7 +116,7 @@ final class AXWindows: DesktopWindows {
             order[WindowKey(pid:owner,id:id)] = index
         }
         let pids = pid.map { [$0] } ?? Array(Set(order.keys.map(\.pid)))
-        let found: [ManagedWindow] = byProcess(pids) { owner in
+        let found: [ManagedWindow] = parallel(pids) { owner in
             self.axWindowMap(for:owner).compactMap { id, element -> ManagedWindow? in
                 let key = WindowKey(pid:owner,id:id)
                 guard pid != nil || order[key] != nil,
@@ -126,6 +130,10 @@ final class AXWindows: DesktopWindows {
 
     private func apply(_ window: AXUIElement, minimized: Bool, known: Bool) -> Bool {
         guard state(window,known:known) == !minimized else { return false }
+        return writeVerified(window, minimized:minimized)
+    }
+
+    private func writeVerified(_ window: AXUIElement, minimized: Bool) -> Bool {
         let key = kAXMinimizedAttribute as CFString
         // A synchronous AppKit minimize can span the entire Dock animation. A 220 ms
         // write timeout can lose a successful change from the restore set.
@@ -177,7 +185,7 @@ final class AXWindows: DesktopWindows {
 
     func set(_ keys: [WindowKey], minimized:Bool) -> Set<WindowKey> {
         let grouped = Dictionary(grouping:keys,by:\.pid)
-        let changed: [(WindowKey, AXUIElement)] = byProcess(Array(grouped.keys)) { pid in
+        let changed: [(WindowKey, AXUIElement)] = parallel(Array(grouped.keys)) { pid in
             let map = self.axWindowMap(for:pid)
             return (grouped[pid] ?? []).compactMap { key -> (WindowKey, AXUIElement)? in
                 guard let ax = map[key.id] else { return nil }
@@ -194,29 +202,93 @@ final class AXWindows: DesktopWindows {
         return Set(changed.map { $0.0 })
     }
 
-    func activate(_ key:WindowKey) {
-        guard let app = NSRunningApplication(processIdentifier:key.pid),
-              let window = axWindowMap(for:key.pid)[key.id] else { return }
+    // The Dock can stack the newest animation above earlier ones. Prepare references
+    // first, including siblings, so no AX read queues behind a running animation.
+    func restoreStack(_ keys: [WindowKey], unchanged: () -> Bool) -> Set<WindowKey> {
+        guard keys.count > 1 else { return set(keys,minimized:false) }
+        let grouped = Dictionary(grouping:keys,by:\.pid)
+        let candidates: [(WindowKey,AXUIElement)] = parallel(Array(grouped.keys)) { pid in
+            let map = self.axWindowMap(for:pid)
+            return (grouped[pid] ?? []).compactMap { key in
+                guard let window = map[key.id],
+                      self.state(window,known:self.savedElements[key] != nil) == true else { return nil }
+                return (key, window)
+            }
+        }
+        let prepared = Dictionary(uniqueKeysWithValues:candidates)
+        let order = keys.filter { prepared[$0] != nil }
+        guard let target = order.first else { return [] }
+        let launch = RestoreLaunch(count:order.count)
+        // Submit A in the same wave as the backgrounds. Wait only for dispatch,
+        // never for the other AX replies (which can take an entire animation).
+        let changed: [WindowKey] = parallel([target] + order.dropFirst().reversed()) { key in
+            guard let window = prepared[key] else { return [] }
+            launch.begin(isTarget:key == target)
+            var used = window
+            if !self.writeVerified(window,minimized:false) {
+                guard let cached = self.savedElements[key], !CFEqual(cached,window),
+                      self.apply(cached,minimized:false,known:true) else { return [] }
+                used = cached
+            }
+            if key == target && unchanged() {
+                self.correctFocus(key,window:used,since:ProcessInfo.processInfo.systemUptime,final:false)
+            }
+            return [key]
+        }
+        return Set(changed)
+    }
+
+    static func noInput(since start:TimeInterval) -> Bool {
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        return [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]
+            .allSatisfy { CGEventSource.secondsSinceLastEventType(.combinedSessionState,eventType:$0) >= elapsed }
+    }
+
+    private func correctFocus(_ key: WindowKey, window prepared: AXUIElement? = nil, since start: TimeInterval,
+                              final: Bool) {
+        guard eligible(key.pid), let app = NSRunningApplication(processIdentifier:key.pid),
+              Self.noInput(since:start) else { return }
+        func inFront() -> Bool {
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == key.pid
+        }
+        func needsCorrection() -> Bool {
+            !inFront() || key.needsFocusCorrection(
+                focused:focusedWindow(for:key.pid),
+                main:applicationWindow(for:key.pid,attribute:kAXMainWindowAttribute),
+                final:final)
+        }
+        // Leave the normal handoff from Dock alone, including the window list.
+        guard needsCorrection(), Self.noInput(since:start),
+              let window = prepared ?? axWindowMap(for:key.pid)[key.id],
+              Self.noInput(since:start) else { return }
         let appAX = AXUIElementCreateApplication(key.pid)
         AXUIElementSetMessagingTimeout(appAX,0.25)
-        func foreground() {
-            guard !app.isTerminated, !app.isHidden else { return }
-            DispatchQueue.main.sync { _ = app.activate(options:[]) }
-            AXUIElementSetAttributeValue(appAX,kAXFrontmostAttribute as CFString,kCFBooleanTrue)
-            AXUIElementSetAttributeValue(appAX,kAXFocusedWindowAttribute as CFString,window)
+        if !inFront() {
+            DispatchQueue.main.sync {
+                if Self.noInput(since:start) { _ = app.activate(options:[]) }
+            }
+            guard Self.noInput(since:start) else { return }
+            if !inFront() {
+                AXUIElementSetAttributeValue(appAX,kAXFrontmostAttribute as CFString,kCFBooleanTrue)
+            }
+            guard needsCorrection() else { return }
+        }
+        guard Self.noInput(since:start) else { return }
+        AXUIElementSetAttributeValue(appAX,kAXFocusedWindowAttribute as CFString,window)
+        guard needsCorrection() else { return }
+        if attribute(window,kAXMainAttribute) as? Bool != true && Self.noInput(since:start) {
             AXUIElementSetAttributeValue(window,kAXMainAttribute as CFString,kCFBooleanTrue)
-            AXUIElementPerformAction(window,kAXRaiseAction as CFString)
+            guard needsCorrection() else { return }
         }
+        guard Self.noInput(since:start) else { return }
+        AXUIElementPerformAction(window,kAXRaiseAction as CFString)
+    }
+
+    func activate(_ key:WindowKey) {
         let start = ProcessInfo.processInfo.systemUptime
-        foreground()
-        // Some apps finish restoring after the AX write returns. Recheck once,
-        // but never change focus after the user has clicked or typed again.
+        correctFocus(key,since:start,final:false)
+        // An app can finish restoring after its AX write returns.
         Thread.sleep(forTimeInterval:0.16)
-        let elapsed = ProcessInfo.processInfo.systemUptime - start
-        for event in [CGEventType.leftMouseDown, .rightMouseDown, .keyDown] {
-            if CGEventSource.secondsSinceLastEventType(.combinedSessionState,eventType:event) < elapsed { return }
-        }
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != key.pid ||
-           focusedWindow(for:key.pid) != key { foreground() }
+        correctFocus(key,since:start,final:true)
     }
 }

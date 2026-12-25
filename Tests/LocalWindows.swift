@@ -5,6 +5,7 @@ import AppKit
 // This fixture cannot touch other processes and does not test cross-process AX.
 private final class LocalWindowsAPI: DesktopWindows {
     let windows:[NSWindow]
+    var restores: [UInt32] = []
     init(_ windows:[NSWindow]) { self.windows = windows }
     func snapshot(only pid:pid_t?) -> [ManagedWindow] {
         DispatchQueue.main.sync {
@@ -20,7 +21,10 @@ private final class LocalWindowsAPI: DesktopWindows {
             Set(keys.filter { key in
                 guard let window = windows.first(where:{$0.windowNumber == Int(key.id)}),
                       window.isMiniaturized != minimized else { return false }
-                if minimized { window.miniaturize(nil) } else { window.deminiaturize(nil) }
+                if minimized { window.miniaturize(nil) } else {
+                    restores.append(key.id)
+                    window.deminiaturize(nil)
+                }
                 return true
             })
         }
@@ -67,6 +71,18 @@ private final class LocalWindowsAPI: DesktopWindows {
                 expect([true,true,true],"AppKit minimize two actual windows")
                 actions.toggleDesktop()
                 expect([false,false,true],"AppKit restore only this batch")
+                precondition(api.restores == Array(ids.reversed()))
+                actions.toggleDesktop()
+                expect([true,true,true],"AppKit second cycle")
+                DispatchQueue.main.sync { windows[1].deminiaturize(nil) }
+                expect([true,false,true],"one reopened outside the shortcut")
+                actions.toggleDesktop()
+                expect([true,true,true],"one press minimizes, no stale restore")
+                actions.toggleDesktop()
+                expect([true,false,true],"only the newest window returns")
+                precondition(api.restores == Array(ids.reversed()) + [ids[1]])
+                DispatchQueue.main.sync { windows[0].deminiaturize(nil) }
+                expect([false,false,true],"prepare next Dock check")
                 actions.dockClick(pid:getpid(),wasFront:true,before:ids)
                 expect([true,true,true],"Dock decision with AppKit windows")
                 actions.dockClick(pid:getpid(),wasFront:true,before:[])
@@ -88,7 +104,7 @@ private final class LocalWindowsAPI: DesktopWindows {
                 }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline:.now()+16) { print("FAIL test timeout"); exit(1) }
+        DispatchQueue.main.asyncAfter(deadline:.now()+25) { print("FAIL test timeout"); exit(1) }
         app.run()
     }
 }

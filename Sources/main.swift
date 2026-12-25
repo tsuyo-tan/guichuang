@@ -12,11 +12,8 @@ final class Guichuang: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var timer: Timer?
     private var panel: SettingsWindow?
     private var recording = false
-    private var restorePanel = false
-    private var panelWasKey = false
     private var ready = false
     private var registered = false
-    private var canRestore = false
     private var originalRunning = false
     private var pendingSwitch = false
     private let originalID = "com.dockminimize.app"
@@ -38,8 +35,7 @@ final class Guichuang: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard elapsed < 1.2, app.isActive, !app.isTerminated, !app.isHidden,
                   AXIsProcessTrusted() else { return false }
             // Only inspect elapsed time. Do not subscribe to or read keystrokes.
-            return [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]
-                .allSatisfy { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType:$0) >= elapsed }
+            return AXWindows.noInput(since:released)
         })
         self.run { actions in
             if !app.isTerminated {
@@ -74,34 +70,32 @@ final class Guichuang: NSObject, NSApplicationDelegate, NSMenuDelegate {
         worker.async { [weak self] in
             guard let self, AXIsProcessTrusted() else { return }
             action(self.actions)
-            let hasWindows = !self.actions.desktop.isEmpty
-            DispatchQueue.main.async { [weak self] in self?.canRestore = hasWindows }
         }
     }
 
     @objc private func toggle() {
-        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
         guard ready, !recording, panel?.attachedSheet == nil else { return }
         let refocus = preferences.refocus
-        if restorePanel {
-            let activate = panelWasKey && refocus
-            restorePanel = false
-            // There may be no other windows. A restore must never start a new cycle.
-            run { [weak self] actions in
-                actions.restoreDesktop(refocus: refocus && !activate)
-                DispatchQueue.main.async { [weak self] in
+        let started = ProcessInfo.processInfo.systemUptime
+        run { [weak self] actions in
+            // Read our panel in the same queue order as every other window.
+            let (pid, position) = DispatchQueue.main.sync { () -> (pid_t?, WindowSwitch.PanelPosition?) in
+                let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                guard let panel = self?.panel, panel.isVisible, panel.isOnActiveSpace,
+                      !panel.isMiniaturized, panel.attachedSheet == nil else { return (pid,nil) }
+                let wasKey = panel.isKeyWindow
+                panel.orderOut(nil)
+                return (pid,wasKey ? .front : .back)
+            }
+            actions.toggleDesktop(frontmost:pid, refocus:refocus, panel:position,
+                                  unchanged: { AXWindows.noInput(since:started) }) { restore in
+                DispatchQueue.main.sync {
                     guard let panel = self?.panel, !panel.isVisible else { return }
-                    if activate { panel.present() } else { panel.orderBack(nil) }
+                    if restore == .front && AXWindows.noInput(since:started) { panel.present() }
+                    else { panel.orderBack(nil) }
                 }
             }
-            return
         }
-        if !canRestore, let panel, panel.isVisible, panel.isOnActiveSpace, !panel.isMiniaturized {
-            restorePanel = true
-            panelWasKey = panel.isKeyWindow
-            panel.orderOut(nil)
-        }
-        run { $0.toggleDesktop(frontmost: pid, refocus: refocus) }
     }
 
     @objc private func check() {
@@ -151,7 +145,6 @@ final class Guichuang: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func spaceChanged() {
-        restorePanel = false
         run { $0.clearForNewSpace() }
     }
 
@@ -176,7 +169,7 @@ final class Guichuang: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func showSettings() {
         check()
-        restorePanel = false
+        worker.async { [weak self] in self?.actions.forgetPanel() }
         if panel == nil {
             panel = SettingsWindow(state: panelState()) { [weak self] in self?.handle($0) }
         }
@@ -217,8 +210,6 @@ final class Guichuang: NSObject, NSApplicationDelegate, NSMenuDelegate {
             worker.async { [weak self] in
                 guard let self else { return }
                 self.actions.updateExcluded(ids)
-                let hasWindows = !self.actions.desktop.isEmpty
-                DispatchQueue.main.async { [weak self] in self?.canRestore = hasWindows }
             }
         }
         preferences.save(to: .standard)
@@ -250,7 +241,7 @@ final class Guichuang: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(status)
         if !ready { add("打开辅助功能设置…", #selector(requestAccess)) }
         menu.addItem(.separator())
-        add((canRestore || restorePanel) ? "恢复刚才的窗口" : "最小化当前桌面的窗口", #selector(toggle))
+        add("收起或恢复窗口", #selector(toggle))
             .isEnabled = ready && !recording && panel?.attachedSheet == nil
         let choices = NSMenu()
         let submenu = add(bilingual("桌面快捷键　","Desktop shortcut    ") + shortcut.label)

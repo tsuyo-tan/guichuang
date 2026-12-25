@@ -23,10 +23,14 @@ Double-click Guichuang in Applications, or choose **Open Guichuang…** in the m
 | Action | Result |
 | --- | --- |
 | Press ⌘D | Minimize eligible windows on the current desktop. |
-| Press ⌘D again | Restore that group and return focus to the window you were using. Previously minimized windows stay minimized. |
+| Press ⌘D again | On a clear desktop, restore the group with the original window in front. Previously minimized windows stay minimized. |
 | Click the active app’s Dock icon | Minimize its visible windows. Click again to restore the group. |
 | Click a background app with visible windows | Switch to the app. |
 | Right-click, drag, or use modifier keys | Keep the usual Dock behavior. |
+
+If you minimize two documents and open a browser, ⌘D minimizes the browser. The next press restores the browser alone. Both documents remain in the Dock.
+
+Guichuang requests restoration in one batch and aims to keep the original window in front. Windows from the same app can animate one at a time and briefly expose another window. If the app is in front but temporarily reports no focused window, Guichuang checks again before raising it. Clicking, typing or scrolling cancels further focus correction.
 
 If the app reopens a window during the Dock click, Guichuang checks the original window and retries once. A new click or keystroke cancels the retry.
 
@@ -64,10 +68,12 @@ If DockMinimize is running, Guichuang lets it handle Dock clicks. You can quit D
 ./build.sh --test       # Preferences, launch events, shortcuts, clicks, focus and updates
 ./build.sh --settings   # Localized settings, both appearances and window reopening with test data
 ./build.sh --windows    # Three real windows in a local test process
-./Tests/trial.sh        # Two fixture apps and an authorized installation
+./Tests/trial.sh --single # Delayed focus and redundant writes on one window
+./Tests/trial.sh --pair   # Animation order with one window per app
+./Tests/trial.sh          # Multiple windows across two fixture apps
 ```
 
-The last check opens two temporary applications. It verifies that the intended windows minimize and restore, the original window regains focus, and a previously minimized window stays minimized. It also forces one fixture window to reopen and checks that the retry and the next restore touch only that window. You can specify the installation path with `./Tests/trial.sh "/Applications/归窗.app"`. It does not synthesize keyboard or mouse input.
+The last check opens two temporary applications. It verifies that the intended windows minimize and restore, the original window stays on top during the transition and regains focus, and a previously minimized window stays minimized. It also forces one fixture window to reopen and checks that the retry and the next restore touch only that window. You can specify the installation path with `./Tests/trial.sh "/Applications/归窗.app"`. It does not synthesize keyboard or mouse input.
 
 ## Credits and license
 

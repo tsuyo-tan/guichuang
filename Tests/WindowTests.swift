@@ -41,6 +41,98 @@ private final class Model: DesktopWindows {
 
 @main enum WindowTests {
     static func main() {
+        do {
+            let target = WindowKey(pid:50,id:101), sibling = WindowKey(pid:50,id:102)
+            func shouldCorrect(_ focus: WindowKey?, _ main: WindowKey?, final: Bool) -> Bool {
+                target.needsFocusCorrection(focused:focus, main:main, final:final)
+            }
+            for final in [false,true] {
+                precondition(!shouldCorrect(target,nil,final:final))
+                precondition(!shouldCorrect(nil,target,final:final))
+                precondition(shouldCorrect(sibling,target,final:final))
+                precondition(shouldCorrect(sibling,nil,final:final))
+            }
+            precondition(!shouldCorrect(nil,nil,final:false))
+            precondition(shouldCorrect(nil,sibling,final:true))
+            precondition(shouldCorrect(nil,nil,final:true))
+            print("PASS transient missing focus does not trigger a raise, genuine focus loss is corrected")
+        }
+        do {
+            // The target must start while both peers are still animating.
+            let launch = RestoreLaunch(count:3)
+            let dispatched = DispatchGroup()
+            let finish = DispatchSemaphore(value:0)
+            let workers = DispatchGroup()
+            for _ in 0..<2 {
+                dispatched.enter()
+                DispatchQueue.global(qos:.userInitiated).async(group:workers) {
+                    launch.begin(isTarget:false)
+                    dispatched.leave()
+                    _ = finish.wait(timeout:.now() + 1)
+                }
+            }
+            launch.begin(isTarget:true)
+            precondition(dispatched.wait(timeout:.now()) == .success)
+            precondition(workers.wait(timeout:.now()) == .timedOut)
+            finish.signal()
+            finish.signal()
+            precondition(workers.wait(timeout:.now() + 1) == .success)
+            let late = RestoreLaunch(count:2)
+            let start = ProcessInfo.processInfo.systemUptime
+            late.begin(isTarget:true)
+            precondition(ProcessInfo.processInfo.systemUptime - start < 0.2)
+            late.begin(isTarget:false)
+            print("PASS one restore wave without waiting for background animations or a missing peer")
+        }
+        for source in ["Dock", "manual", "new", "same app"] {
+            let os = Model()
+            let actions = WindowSwitch(os:os)
+            os.load([(50,101,false),(60,201,false),(60,202,true)])
+            actions.toggleDesktop(frontmost:50)
+            switch source {
+            case "Dock": actions.dockClick(pid:50, wasFront:false, before:[])
+            case "manual": os.items[0].minimized = false
+            case "new": os.items.append(ManagedWindow(key:.init(pid:70,id:301),minimized:false))
+            default: os.items.append(ManagedWindow(key:.init(pid:60,id:203),minimized:false))
+            }
+            let active = os.items.first { !$0.minimized }!.key
+            os.requests.removeAll()
+            actions.toggleDesktop(frontmost:active.pid)
+            guard os.requests.count == 1, os.requests.first?.0 == active, os.requests.first?.1 == true,
+                  os.flags.allSatisfy({ $0 }), actions.desktop == [active], os.retained == [active] else {
+                print("FAIL a visible window must minimize without restoring an older group:", source)
+                exit(1)
+            }
+            actions.toggleDesktop(frontmost:active.pid)
+            precondition(os.items.filter { !$0.minimized }.map(\.key) == [active])
+            precondition(actions.desktop.isEmpty && os.retained.isEmpty)
+        }
+        print("PASS visible windows supersede stale desktop groups after Dock, manual and new-window opens")
+        do {
+            let os = Model()
+            let actions = WindowSwitch(os:os)
+            os.load([(50,101,false),(60,201,false)])
+            actions.toggleDesktop(panel:.front)
+            os.items[0].minimized = false
+            var panel: WindowSwitch.PanelPosition?
+            actions.toggleDesktop(frontmost:50, restorePanel:{ panel = $0 })
+            precondition(panel == nil && os.flags == [true,true])
+            actions.toggleDesktop(restorePanel:{ panel = $0 })
+            precondition(panel == nil && os.flags == [false,true])
+            actions.toggleDesktop()
+            actions.toggleDesktop(panel:.front, restorePanel:{ panel = $0 })
+            precondition(panel == nil && os.flags == [true,true])
+            actions.toggleDesktop(restorePanel:{ panel = $0 })
+            precondition(panel == .front && os.flags == [true,true])
+            actions.toggleDesktop(panel:.front)
+            actions.clearForNewSpace()
+            actions.toggleDesktop(restorePanel:{ _ in preconditionFailure("restored a panel from a different Space") })
+            os.load([(50,101,false)])
+            actions.toggleDesktop(panel:.front)
+            actions.toggleDesktop(restorePanel:{ position in precondition(position == .front && os.flags == [true]) })
+            precondition(os.flags == [false])
+            print("PASS settings panel follows current visibility and resets on a new Space")
+        }
         let os = Model()
         let actions = WindowSwitch(os:os)
         os.load([(50,101,false),(50,102,false),(50,103,true),(60,104,false)])
@@ -64,6 +156,12 @@ private final class Model: DesktopWindows {
         os.unable.insert(os.items[1].key)
         actions.toggleDesktop()
         precondition(os.flags == [true,false,true])
+        actions.toggleDesktop()
+        guard os.flags == [false,false,true] else {
+            print("FAIL a window refusing to minimize must not strand the previous group")
+            exit(1)
+        }
+        actions.toggleDesktop()
         os.items[1].minimized = true
         actions.toggleDesktop()
         precondition(os.flags == [false,true,true])
@@ -98,7 +196,8 @@ private final class Model: DesktopWindows {
         actions.toggleDesktop()
         precondition(os.flags == [true,false] && actions.desktop == [os.items[0].key])
         os.unable.removeAll()
-        actions.toggleDesktop()
+        // An explicit retry is distinct from pressing the desktop shortcut with a visible window.
+        precondition(actions.restoreDesktop())
         precondition(os.flags == [false,false] && actions.desktop.isEmpty)
         actions.toggleDesktop()
         os.items[0].minimized = false
@@ -111,16 +210,24 @@ private final class Model: DesktopWindows {
         os.focused = os.items[2].key
         actions.toggleDesktop(frontmost:50)
         precondition(actions.desktop.first == os.focused)
+        os.batches.removeAll()
         actions.toggleDesktop(frontmost:60)
         precondition(os.flags == [false,false,false,true] && os.activated == os.focused)
-        precondition(os.batches.last == [os.items[2].key])
+        guard os.batches.count == 1, os.batches.first?.last == os.focused else {
+            print("FAIL restore must put the focused window on top in one batch",os.batches.map { $0.map(\.id) })
+            exit(1)
+        }
         os.focused = .init(pid:50,id:999)
         actions.toggleDesktop(frontmost:50)
         actions.toggleDesktop()
         precondition(os.activated == os.items[1].key)
-        print("PASS actual front app and focused window restored last, independent of layer order")
+        print("PASS focused window tops a single batch, independent of layer order")
 
         os.activated = nil
+        actions.toggleDesktop(frontmost:50)
+        actions.toggleDesktop(unchanged: { false })
+        precondition(os.flags == [false,false,false,true] && os.activated == nil)
+        print("PASS new user input cancels foreground correction")
         os.batches = []
         actions.toggleDesktop(frontmost:50, refocus:false)
         actions.toggleDesktop(frontmost:60, refocus:false)
@@ -163,7 +270,11 @@ private final class Model: DesktopWindows {
         actions.dockClick(pid:50, wasFront:true, before:[101], frontOnly:true)
         precondition(os.flags == [false,false,true,true])
         actions.toggleDesktop()
-        precondition(os.flags == [false,false,true,false] && os.retained.isEmpty)
+        precondition(os.flags == [true,true,true,true] && actions.desktop.map(\.id) == [101,102])
+        actions.toggleDesktop()
+        precondition(os.flags == [false,false,true,true] && os.retained.isEmpty)
+        actions.dockClick(pid:60, wasFront:false, before:[])
+        precondition(os.flags == [false,false,true,false])
         print("PASS single Dock and desktop groups remain independent for the same app")
 
         actions.dockClick(pid:50, wasFront:true, before:[102,101], frontOnly:true)

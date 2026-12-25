@@ -4,6 +4,14 @@ import Foundation
 struct WindowKey: Hashable {
     let pid: pid_t
     let id: UInt32
+
+    // Only used when this app is already in front. Some apps temporarily report
+    // no focused window as the Dock animation hands off to the real window.
+    func needsFocusCorrection(focused: WindowKey?, main: @autoclosure () -> WindowKey?,
+                              final: Bool) -> Bool {
+        if let focused { return focused != self }
+        return final && main() != self
+    }
 }
 
 struct ManagedWindow {
@@ -15,6 +23,9 @@ protocol DesktopWindows {
     // Ordered front to back. For a Dock click also include minimized windows.
     func snapshot(only pid: pid_t?) -> [ManagedWindow]
     func set(_ keys: [WindowKey], minimized: Bool) -> Set<WindowKey>
+    // Keys arrive in front-to-back order. Keep the front window above the
+    // others throughout the animation, even when one app owns multiple windows.
+    func restoreStack(_ keys: [WindowKey], unchanged: () -> Bool) -> Set<WindowKey>
     func retryMinimize(_ keys: [WindowKey]) -> Set<WindowKey>
     func activate(_ key: WindowKey)
     func focusedWindow(for pid: pid_t) -> WindowKey?
@@ -24,10 +35,33 @@ protocol DesktopWindows {
 }
 
 extension DesktopWindows {
+    func restoreStack(_ keys: [WindowKey], unchanged: () -> Bool) -> Set<WindowKey> {
+        set(keys.reversed(), minimized:false)
+    }
     func retryMinimize(_ keys: [WindowKey]) -> Set<WindowKey> { set(keys, minimized:true) }
     func focusedWindow(for pid: pid_t) -> WindowKey? { nil }
     func retainWindows(_ keys: Set<WindowKey>) {}
     func updateExcluded(_ ids: Set<String>) -> Set<pid_t> { [] }
+}
+
+// One caller per prepared window on the window worker pool. Slow peers must
+// never hold the key window until the Dock animation completes.
+final class RestoreLaunch {
+    private let background = DispatchGroup()
+    private let hasPeers: Bool
+
+    init(count:Int) {
+        hasPeers = count > 1
+        if hasPeers { for _ in 1..<count { background.enter() } }
+    }
+
+    func begin(isTarget: Bool) {
+        guard hasPeers else { return }
+        guard isTarget else { background.leave(); return }
+        _ = background.wait(timeout:.now() + .milliseconds(20))
+        // A small offset lets Dock place A above the already starting animations.
+        Thread.sleep(forTimeInterval:0.008)
+    }
 }
 
 // The native Dock receives the same mouse-up. Let its reopen request go first.
@@ -42,6 +76,11 @@ struct DockTiming {
 final class WindowSwitch {
     let os: DesktopWindows
     private(set) var desktop: [WindowKey] = []
+    // Our settings window is hidden by AppKit and is absent from the AX snapshot.
+    enum PanelPosition { case front, back }
+    private var savedPanel: PanelPosition?
+    // Windows that remained onscreen after the last minimize cannot block its undo.
+    private var refused = Set<WindowKey>()
     private var dock: [pid_t: [WindowKey]] = [:]
     private var revision: UInt64 = 0
 
@@ -50,15 +89,20 @@ final class WindowSwitch {
         os.retainWindows(Set(desktop + dock.values.flatMap { $0 }))
     }
 
+    func forgetPanel() { savedPanel = nil }
+
     func clearForNewSpace() {
         revision &+= 1
         desktop.removeAll()
+        savedPanel = nil
+        refused.removeAll()
         dock.removeAll()
         prune()
     }
     func forget(pid: pid_t) {
         revision &+= 1
         dock[pid] = nil
+        refused = refused.filter { $0.pid != pid }
         desktop.removeAll { $0.pid == pid }
         prune()
     }
@@ -68,16 +112,31 @@ final class WindowSwitch {
         let removed = os.updateExcluded(ids)
         guard !removed.isEmpty else { return }
         for pid in removed { dock[pid] = nil }
+        refused = refused.filter { !removed.contains($0.pid) }
         desktop.removeAll { removed.contains($0.pid) }
         prune()
     }
 
-    func toggleDesktop(frontmost: pid_t? = nil, refocus: Bool = true) {
+    func toggleDesktop(frontmost: pid_t? = nil, refocus: Bool = true,
+                       panel: PanelPosition? = nil, unchanged: () -> Bool = { true },
+                       restorePanel: (PanelPosition) -> Void = { _ in }) {
         revision &+= 1
         defer { prune() }
-        if !desktop.isEmpty, restoreDesktop(refocus:refocus) { return }
-        let focused = frontmost.flatMap { os.focusedWindow(for:$0) }
+        // A Dock click, a manual reopen or a new window can interrupt a desktop
+        // cycle. Only a clear desktop is a request to restore the previous group.
         var visible = os.snapshot(only:nil).filter { !$0.minimized }.map(\.key)
+        let hasGroup = !desktop.isEmpty || savedPanel != nil
+        if panel == nil && (visible.isEmpty || (hasGroup && visible.allSatisfy(refused.contains))) {
+            let previous = savedPanel
+            savedPanel = nil
+            let panelFirst = previous == .front && refocus
+            if panelFirst { restorePanel(unchanged() ? .front : .back) }
+            restoreDesktop(refocus:refocus && !panelFirst, unchanged:unchanged)
+            if previous != nil && !panelFirst { restorePanel(.back) }
+            return
+        }
+        savedPanel = panel
+        let focused = frontmost.flatMap { os.focusedWindow(for:$0) }
         // An overlay can lead the window list while the user types in another app.
         if let pid = frontmost,
            let index = visible.firstIndex(where:{ $0 == focused }) ?? visible.firstIndex(where:{ $0.pid == pid }) {
@@ -86,28 +145,22 @@ final class WindowSwitch {
         }
         let changed = os.set(visible, minimized:true)
         desktop = visible.filter { changed.contains($0) }
+        refused = Set(visible).subtracting(changed)
     }
 
     @discardableResult
-    func restoreDesktop(refocus: Bool = true) -> Bool {
+    func restoreDesktop(refocus: Bool = true, unchanged: () -> Bool = { true }) -> Bool {
         revision &+= 1
         defer { prune() }
         let saved = desktop
-        guard let target = saved.first else { return false }
-        var restored: Set<WindowKey>
-        if refocus {
-            // Restoring different apps is concurrent. Give the original key window
-            // its own last batch so no other app's unminimize begins after it.
-            restored = os.set(saved.dropFirst().reversed(), minimized:false)
-            restored.formUnion(os.set([target], minimized:false))
-        } else {
-            restored = os.set(saved.reversed(), minimized:false)
-        }
+        guard !saved.isEmpty else { return false }
+        let restored = refocus
+            ? os.restoreStack(saved, unchanged:unchanged)
+            : os.set(saved.reversed(), minimized:false)
+        if refocus, let first = saved.first(where:restored.contains), unchanged() { os.activate(first) }
         let pending = Dictionary(grouping:saved.filter { !restored.contains($0) }, by:\.pid)
         let stillMinimized = Set(pending.keys.flatMap { os.snapshot(only:$0).filter(\.minimized).map(\.key) })
         desktop = saved.filter(stillMinimized.contains)
-        if refocus, let first = saved.first(where:restored.contains) { os.activate(first) }
-        // All saved windows were reopened manually or closed. Treat this press as a new cycle.
         return !restored.isEmpty || !desktop.isEmpty
     }
 
@@ -178,6 +231,7 @@ final class WindowSwitch {
 
     private func recordMinimize(pid: pid_t, targets: [WindowKey], changed: Set<WindowKey>) {
         guard !changed.isEmpty else { return }
+        refused.subtract(changed)
         dock[pid] = targets.filter(changed.contains)
         desktop.removeAll { $0.pid == pid }
     }

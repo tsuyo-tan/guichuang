@@ -148,7 +148,7 @@ struct DesktopPage: View {
             }
             Divider()
             let focus = bilingual("恢复时回到原窗口", "Return to the original window")
-            SettingRow(focus, bilingual("将收起前正在使用的窗口放回最前面。", "Bring the window you were using back to the front.")) {
+            SettingRow(focus, bilingual("整批恢复时，让刚才使用的窗口保持在最前。", "Keep the window you were using in front as the group returns.")) {
                 SwitchControl(focus, preferences.refocus) { model.send(.refocus($0)) }
             }
         }
@@ -156,8 +156,8 @@ struct DesktopPage: View {
             Text(bilingual("快捷键已被占用，请换一组。", "Shortcut in use. Choose another.")).foregroundStyle(.orange)
         }
         VStack(alignment: .leading, spacing: 10) {
-            Hint(bilingual("按一次收起当前桌面的普通窗口，再按一次只恢复刚才收起的那一批。已经最小化的窗口保持原样。",
-                           "Press once to minimize windows on this desktop. Press again to restore just that group. Previously minimized windows stay minimized."))
+            Hint(bilingual("有窗口时按下快捷键，收起当前可见的窗口。桌面空出后再按，恢复刚才收起的那一批。",
+                           "When windows are visible, the shortcut minimizes them. On a clear desktop it restores only the group you just minimized."))
             if preferences.shortcut != .off {
                 Hint(preferences.shortcut == .commandD
                      ? bilingual("使用 ⌘D 后，浏览器的收藏和访达的复制文件快捷键会被占用。",
